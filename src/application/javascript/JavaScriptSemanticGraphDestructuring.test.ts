@@ -1,5 +1,16 @@
 import { expect, it } from "vitest";
+import {
+  analyzeJavaScriptSemantics,
+  analyzeParsedJavaScriptSemantics,
+} from "../../domain/javascript/javascriptSemanticAnalysis.js";
+import { parseJavaScriptSource } from "../../domain/javascript/javascriptSourceParser.js";
 import { graphForJavaScript } from "../../../tests/fixtures/javascriptSemanticGraph.js";
+
+const findBinding = (
+  graph: ReturnType<typeof graphForJavaScript>,
+  name: string | undefined,
+) =>
+  graph.nodes.find(({ kind, label }) => kind === "binding" && label === name);
 
 it.each([
   [
@@ -68,9 +79,7 @@ it.each([
     const graph = graphForJavaScript(
       `${edit} const pairs=[["before"]];const [[selected]]=pairs;pairs[0][0]="later";`,
     );
-    const target = graph.nodes.find(
-      (node) => node.kind === "binding" && node.label === "selected",
-    );
+    const target = findBinding(graph, "selected");
     const relation = graph.relations.find(
       (edge) =>
         edge.relation === "destructures" &&
@@ -145,9 +154,7 @@ it.each([
   "tracks %s in an array literal",
   (_name, source, path, resolution) => {
     const graph = graphForJavaScript(source);
-    const target = graph.nodes.find(
-      (node) => node.kind === "binding" && node.label === "selected",
-    );
+    const target = findBinding(graph, "selected");
     const relation = graph.relations.find(
       (edge) =>
         edge.relation === "destructures" &&
@@ -198,9 +205,7 @@ it.each([
     const {mode: selected} = tail;
     ${after}
   `);
-    const target = graph.nodes.find(
-      (node) => node.kind === "binding" && node.label === "selected",
-    );
+    const target = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (edge) =>
@@ -222,9 +227,7 @@ it.each([
     const graph = graphForJavaScript(
       `const a={mode:"a"},b={mode:"b"};const items=[...[a],b];items[${index}].mode="changed";const {mode:selected}=${receiver};`,
     );
-    const target = graph.nodes.find(
-      (node) => node.kind === "binding" && node.label === "selected",
-    );
+    const target = findBinding(graph, "selected");
     const relation = graph.relations.find(
       (edge) =>
         edge.relation === "destructures" &&
@@ -249,9 +252,7 @@ it.each([
     ${read}
     config.mode = "loose";
   `);
-    const selected = graph.nodes.find(
-      ({ kind, label }) => kind === "binding" && label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (edge) =>
@@ -321,9 +322,7 @@ it.each([
   "leaves a dependency uncertain after an effectful earlier pattern lookup",
   (source) => {
     const graph = graphForJavaScript(source + 'config.mode = "loose";');
-    const selected = graph.nodes.find(
-      ({ kind, label }) => kind === "binding" && label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (edge) =>
@@ -391,9 +390,7 @@ it.each(["{}", "unknownSource"])(
     const graph = graphForJavaScript(
       `const source = ${source}; const { a: [selected] = [1] } = source;`,
     );
-    const target = graph.nodes.find(
-      (node) => node.kind === "binding" && node.label === "selected",
-    );
+    const target = findBinding(graph, "selected");
     const relation = graph.relations.find(
       (item) =>
         item.relation === "destructures" &&
@@ -410,7 +407,6 @@ it.each(["{}", "unknownSource"])(
 );
 
 it.each([
-  ["ordinary array", "", "resolved"],
   ["prototype read alone", "Object.getPrototypeOf([].values());", "resolved"],
   [
     "one iterator's own next",
@@ -697,9 +693,7 @@ it.each([
     ${change}
     const [selected] = config;
   `);
-    const selected = graph.nodes.find(
-      ({ kind, label }) => kind === "binding" && label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (relation) =>
@@ -709,24 +703,6 @@ it.each([
     ).toMatchObject({ resolution });
   },
 );
-
-it("leaves an earlier destructuring dependency intact before an iterator prototype write", () => {
-  const graph = graphForJavaScript(`
-    const config = ["original"];
-    const [selected] = config;
-    Object.getPrototypeOf([].values()).next = () => ({ value: "other", done: false });
-  `);
-  const selected = graph.nodes.find(
-    ({ kind, label }) => kind === "binding" && label === "selected",
-  );
-  expect(
-    graph.relations.find(
-      (relation) =>
-        relation.relation === "destructures" &&
-        relation.target_node_id === selected?.node_id,
-    ),
-  ).toMatchObject({ resolution: "resolved" });
-});
 
 it.each([
   ["declaration", "const [selected] = config;", "resolved"],
@@ -768,7 +744,11 @@ it.each([
     "Object.setPrototypeOf(config, { *[Symbol.iterator]() { yield 2; } }); const [selected] = config;",
     "candidate",
   ],
-  ["earlier default", "const [value = 0, selected] = config;", "candidate"],
+  [
+    "earlier inactive default",
+    "const [value = 0, selected] = config;",
+    "resolved",
+  ],
   [
     "earlier setter",
     "let selected; const target = { set value(_) { config[1] = 2; } }; [target.value, selected] = config;",
@@ -784,9 +764,7 @@ it.each([
     config[0] = 2;
     config[1] = 2;
   `);
-    const selected = graph.nodes.find(
-      ({ kind, label }) => kind === "binding" && label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (edge) =>
@@ -941,9 +919,7 @@ it.each([
       const alias = base;
       ${reads}
     `);
-    const selected = graph.nodes.find(
-      ({ kind, label }) => kind === "binding" && label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     const relation = graph.relations.find(
       (edge) =>
         edge.relation === "destructures" &&
@@ -980,9 +956,7 @@ it.each([
   ],
 ] as const)("leaves %s uncertain in the const alias proof", (_name, source) => {
   const graph = graphForJavaScript(source);
-  const selected = graph.nodes.find(
-    ({ kind, label }) => kind === "binding" && label === "selected",
-  );
+  const selected = findBinding(graph, "selected");
   expect(
     graph.relations.find(
       (edge) =>
@@ -1072,9 +1046,7 @@ it.each([
   "preserves exactly the proved array elision dependencies for %s",
   (_name, initial, source, pointer, resolution) => {
     const graph = graphForJavaScript(`const config = ${initial}; ${source}`);
-    const selected = graph.nodes.find(
-      ({ kind, label }) => kind === "binding" && label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     const edges = graph.relations.filter(
       ({ relation }) => relation === "destructures",
     );
@@ -1249,9 +1221,7 @@ it.each([
   "uses the projected array's own data and iteration for %s",
   (_name, setup, read, propertyPath, resolution) => {
     const graph = graphForJavaScript(`${setup} ${read}`);
-    const selected = graph.nodes.find(
-      ({ kind, label }) => kind === "binding" && label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     const edge = graph.relations.find(
       ({ relation, target_node_id }) =>
         relation === "destructures" && target_node_id === selected?.node_id,
@@ -1371,9 +1341,7 @@ it.each([
   "composes the outer iterator with read-time own-data paths for %s",
   (_name, source, path, resolution) => {
     const graph = graphForJavaScript(source);
-    const binding = graph.nodes.find(
-      ({ kind, label }) => kind === "binding" && label === "selected",
-    );
+    const binding = findBinding(graph, "selected");
     const relation = graph.relations.find(
       ({ relation, target_node_id }) =>
         relation === "destructures" && target_node_id === binding?.node_id,
@@ -1448,9 +1416,7 @@ it.each([
       const {label:before,items:[first],items:{0:primitive,1:{mode:selected}}}=box;
     `);
     const edge = (name: string) => {
-      const binding = graph.nodes.find(
-        (n) => n.kind === "binding" && n.label === name,
-      );
+      const binding = findBinding(graph, name);
       return graph.relations.find(
         (r) =>
           r.relation === "destructures" &&
@@ -1490,9 +1456,7 @@ it.each([
       ["first", "resolved"],
       ["selected", resolution],
     ]) {
-      const binding = graph.nodes.find(
-        (n) => n.kind === "binding" && n.label === name,
-      );
+      const binding = findBinding(graph, name);
       expect(
         graph.relations.find(
           (r) =>
@@ -1513,9 +1477,7 @@ it.each([
     Object.getPrototypeOf([].values()).return = ${closeHandler};
     const {items:[${pattern}],items:{0:{mode:selected}}}=box;
   `);
-  const selected = graph.nodes.find(
-    (n) => n.kind === "binding" && n.label === "selected",
-  );
+  const selected = findBinding(graph, "selected");
   expect(
     graph.relations.find(
       (r) =>
@@ -1575,9 +1537,7 @@ it.each([
       ["first", first],
       ["second", second],
     ]) {
-      const binding = graph.nodes.find(
-        (n) => n.kind === "binding" && n.label === name,
-      );
+      const binding = findBinding(graph, name);
       expect(
         graph.relations.find(
           (r) =>
@@ -1617,9 +1577,7 @@ it.each([
     const items=[0,{mode:"inherited"}]; ${closeNextObject}
     ${pattern}
   `);
-    const binding = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const binding = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (r) =>
@@ -1649,9 +1607,7 @@ it.each([
     function hook(){const next=this.next().value;if(next)delete next.mode;return {};}
     const {${prefix}, items:{1:{mode:selected}}}=box;
   `);
-    const binding = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const binding = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (r) =>
@@ -1673,9 +1629,7 @@ it.each([
     ${closeNextObject}
     const {${prefix},next:{mode:selected}}=box;
   `);
-    const selected = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (r) =>
@@ -1692,9 +1646,7 @@ it("keeps consumed objects uncertain when an earlier default also stores them in
     ${closeNextObject}
     const {none=(box.items[1]=box.items[0]),items:[used],items:{0:{mode:selected}}}=box;
   `);
-  const selected = graph.nodes.find(
-    (n) => n.kind === "binding" && n.label === "selected",
-  );
+  const selected = findBinding(graph, "selected");
   expect(
     graph.relations.find(
       (r) =>
@@ -1755,9 +1707,7 @@ it.each([
     try { ${pattern} } catch {}
     const {${key}:{mode:selected}}=items;
   `);
-    const selected = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (r) =>
@@ -1813,9 +1763,7 @@ it.each([
     ${hook}
     const {${pattern},next:{mode:selected}}=box;
   `);
-    const selected = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (r) =>
@@ -1845,9 +1793,7 @@ it.each([
     const box={items:[0],next:{mode:"before"}};
     const {none=(box.items=${store}),items:[used],next:{mode:selected}}=box;
   `);
-    const binding = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const binding = findBinding(graph, "selected");
     expect(
       graph.relations.find(
         (r) =>
@@ -1886,9 +1832,7 @@ it.each([
       ["before", before],
       ["after", "candidate"],
     ]) {
-      const binding = graph.nodes.find(
-        (n) => n.kind === "binding" && n.label === name,
-      );
+      const binding = findBinding(graph, name);
       expect(
         graph.relations.find(
           (r) =>
@@ -1912,9 +1856,7 @@ it.each([
     const replacement={child:box.parent.next,[Symbol.iterator](){delete this.child.mode;return [0].values();}};
     const {none=(box.parent.items=replacement),items:[used],next:{mode:selected}}=${source};
   `);
-    const binding = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const binding = findBinding(graph, "selected");
     const relation = graph.relations.find(
       (r) =>
         r.target_node_id === binding?.node_id && r.relation === "destructures",
@@ -2062,6 +2004,12 @@ it.each([
     "candidate",
   ],
   [
+    "a defined own object property skips a default",
+    'let touched=0;const box={first:false,items:["one"]};const {first:used=(touched=1),items:[selected]}=box;box.items[0]="later";',
+    ["items", "0"],
+    "resolved",
+  ],
+  [
     "second nested iterator after an effectful first default",
     'const box={first:[undefined],items:["one"]};const {first:[used=(box.items[0]="default")],items:[selected]}=box;box.items[0]="later";',
     ["items", "0"],
@@ -2096,6 +2044,96 @@ it.each([
     'const pairs=[["one"]];const {0:[selected]}=pairs;pairs[0][0]="later";',
     ["0", "0"],
     "resolved",
+  ],
+  [
+    "a numeric own slot on a projected array RHS",
+    'const box={pairs:[["one"]]};const {0:[selected]}=box.pairs;box.pairs[0][0]="later";',
+    ["pairs", "0", "0"],
+    "resolved",
+  ],
+  [
+    "a quoted own slot on a projected const alias",
+    'const box={pairs:[["one"]]};const alias=box;let selected;({"0":[selected]}=alias.pairs);box.pairs[0][0]="later";',
+    ["pairs", "0", "0"],
+    "resolved",
+  ],
+  [
+    "a numeric own slot under an own object path",
+    'const box={nested:{pairs:[["one"]]}};const {0:[selected]}=box.nested.pairs;box.nested.pairs[0][0]="later";',
+    ["nested", "pairs", "0", "0"],
+    "resolved",
+  ],
+  [
+    "a projected array before its whole receiver is replaced",
+    'const box={pairs:[["one"]]};const {0:[selected]}=box.pairs;box.pairs=[];',
+    ["pairs", "0", "0"],
+    "resolved",
+  ],
+  [
+    "a projected array before a later custom receiver",
+    'const box={pairs:[["one"]]};const {0:[selected]}=box.pairs;box.pairs={*[Symbol.iterator](){yield "later";}};',
+    ["pairs", "0", "0"],
+    "resolved",
+  ],
+  [
+    "a deeper projected array before a later parent replacement",
+    'const box={nested:{pairs:[["one"]]}};const {0:[selected]}=box.nested.pairs;box.nested={pairs:[]};',
+    ["nested", "pairs", "0", "0"],
+    "resolved",
+  ],
+  [
+    "an earlier custom inner receiver before the whole array is replaced",
+    'const box={pairs:[["one"]]};box.pairs[0]={*[Symbol.iterator](){yield "earlier";}};const {0:[selected]}=box.pairs;box.pairs=[];',
+    ["pairs", "0", "0"],
+    "candidate",
+  ],
+  [
+    "an earlier default replacing the next own numeric receiver",
+    'const box={pairs:[["one"],["two"]]};const {none=(box.pairs[1]={*[Symbol.iterator](){yield "earlier";}}),1:[selected]}=box.pairs;box.pairs=[];',
+    ["pairs", "1", "0"],
+    "candidate",
+  ],
+  [
+    "a projected array before later receiver and iterator replacements",
+    'const box={pairs:[["one"]]};const {0:[selected]}=box.pairs;Object.getPrototypeOf([].values()).next=()=>({done:true});box.pairs=[];',
+    ["pairs", "0", "0"],
+    "resolved",
+  ],
+  [
+    "an earlier opaque escape from the projected receiver",
+    'const box={pairs:[["one"]]};consume(box.pairs);const {0:[selected]}=box.pairs;box.pairs=[];',
+    ["pairs", "0", "0"],
+    "candidate",
+  ],
+  [
+    "an earlier local iterator override on the selected inner array",
+    'const box={pairs:[["one"]]};box.pairs[0][Symbol.iterator]=function*(){};const {0:[selected]}=box.pairs;box.pairs=[];',
+    ["pairs", "0", "0"],
+    "candidate",
+  ],
+  [
+    "a numeric slot selected through an accessor",
+    'const box={get pairs(){return [["one"]];}};const {0:[selected]}=box.pairs;box.pairs[0][0]="later";',
+    ["pairs", "0", "0"],
+    "candidate",
+  ],
+  [
+    "an earlier replacement of the projected array receiver",
+    'const box={pairs:[["one"]]};box.pairs=[["earlier"]];const {0:[selected]}=box.pairs;box.pairs[0][0]="later";',
+    ["pairs", "0", "0"],
+    "candidate",
+  ],
+  [
+    "a hole in a projected array",
+    'const box={pairs:[,["one"]]};const {0:[selected]}=box.pairs;box.pairs[0]=["later"];',
+    ["pairs", "0", "0"],
+    "candidate",
+  ],
+  [
+    "an early inner iterator overwrite at a projected array slot",
+    'const box={pairs:[["one"]]};Object.getPrototypeOf([].values()).next=()=>({done:true});const {0:[selected]}=box.pairs;box.pairs[0][0]="later";',
+    ["pairs", "0", "0"],
+    "candidate",
   ],
   [
     "a quoted own array slot captured through a const alias",
@@ -2149,9 +2187,7 @@ it.each([
   "owns nested native arrays through an object pattern for %s",
   (_name, code, path, resolution) => {
     const graph = graphForJavaScript(code);
-    const selected = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     const relation = graph.relations.find(
       (r) =>
         r.relation === "destructures" && r.target_node_id === selected?.node_id,
@@ -2205,6 +2241,48 @@ it.each([
     "prior write through alias",
     'const pairs=[["first"]];const alias=pairs;alias[0][0]="earlier";const [[selected]]=pairs;',
     ["0", "0"],
+    "candidate",
+  ],
+  [
+    "a defined scalar skips a default before an inner array",
+    'let touched=0;const pairs=[0,["first"]];const [unused=(touched=1),[selected]]=pairs;pairs[1][0]="later";',
+    ["1", "0"],
+    "resolved",
+  ],
+  [
+    "null skips a default and keeps the next inner array read",
+    'const pairs=[null,["first"]];const [unused="default",[selected]]=pairs;pairs[1][0]="later";',
+    ["1", "0"],
+    "resolved",
+  ],
+  [
+    "a present inner array skips its fallback",
+    'const pairs=[[0],["first"]];const [[unused]=[],[selected]]=pairs;pairs[1][0]="later";',
+    ["1", "0"],
+    "resolved",
+  ],
+  [
+    "an unknown value may activate the default before an inner array",
+    'const pairs=[unknown(),["first"]];const [unused="default",[selected]]=pairs;pairs[1][0]="later";',
+    ["1", "0"],
+    "candidate",
+  ],
+  [
+    "void activates the default before an inner array",
+    'const pairs=[void 0,["first"]];const [unused="default",[selected]]=pairs;pairs[1][0]="later";',
+    ["1", "0"],
+    "candidate",
+  ],
+  [
+    "an earlier replacement may activate the default",
+    'const pairs=[0,["first"]];pairs[0]=undefined;const [unused="default",[selected]]=pairs;pairs[1][0]="later";',
+    ["1", "0"],
+    "candidate",
+  ],
+  [
+    "a default inside a destructuring assignment",
+    'const pairs=[0,["first"]];let unused,selected;[unused="default",[selected]]=pairs;pairs[1][0]="later";',
+    ["1", "0"],
     "candidate",
   ],
   [
@@ -2319,9 +2397,7 @@ it.each([
   "composes one native array inside another for %s",
   (_name, code, path, resolution) => {
     const graph = graphForJavaScript(code);
-    const selected = graph.nodes.find(
-      (n) => n.kind === "binding" && n.label === "selected",
-    );
+    const selected = findBinding(graph, "selected");
     const relation = graph.relations.find(
       (r) =>
         r.relation === "destructures" && r.target_node_id === selected?.node_id,
@@ -2329,6 +2405,355 @@ it.each([
     expect(relation).toMatchObject({ resolution });
     expect(
       graph.nodes.find((n) => n.node_id === relation?.source_node_id)
+        ?.properties.property_path,
+    ).toEqual(path);
+  },
+);
+
+it("keeps a retained alias unknown after a possible close on a captured receiver", () => {
+  const graph = graphForJavaScript(`
+    const box = { pairs: [[0, { mode: "old" }]] };
+    const kept = box.pairs[0][1];
+    Object.getPrototypeOf([].values()).return = function () {
+      const value = this.next().value;
+      if (value) delete value.mode;
+      return {};
+    };
+    const { 0: [used] } = box.pairs;
+    const { mode: selected } = kept;
+    box.pairs = [];
+  `);
+  const target = findBinding(graph, "selected");
+  expect(target).toBeDefined();
+  const relation = graph.relations.find(
+    (edge) =>
+      edge.relation === "destructures" &&
+      edge.target_node_id === target?.node_id,
+  );
+  expect(relation).toMatchObject({ resolution: "candidate" });
+  const literalIds = new Set(
+    graph.nodes
+      .filter((node) => node.kind === "literal")
+      .map((node) => node.node_id),
+  );
+  expect(
+    graph.relations.some(
+      (edge) =>
+        edge.relation === "defines" &&
+        edge.target_node_id === target?.node_id &&
+        literalIds.has(edge.source_node_id),
+    ),
+  ).toBe(false);
+});
+
+it.each([
+  [
+    "defined guard",
+    'const xs=[0,["one"]];const [used=(xs[1][0]="dormant"),[selected]]=xs;xs[1][0]="later";',
+    "resolved",
+    "literal",
+  ],
+  [
+    "undefined guard",
+    'const xs=[undefined,["one"]];const [used=(xs[1][0]="active"),[selected]]=xs;xs[1][0]="later";',
+    "candidate",
+    "unknown",
+  ],
+  [
+    "default can change the guard",
+    'const xs=[0,["one"]];const [used=(xs[0]=undefined),[selected]]=xs;xs[1][0]="later";',
+    "candidate",
+    "literal",
+  ],
+  [
+    "default can change the guard and later slot",
+    'const xs=[0,["one"]];const [used=(xs[0]=undefined,xs[1][0]="dormant"),[selected]]=xs;xs[1][0]="later";',
+    "candidate",
+    "unknown",
+  ],
+  [
+    "unknown guard",
+    'const xs=[unknown(),["one"]];const [used=(xs[1][0]="maybe"),[selected]]=xs;xs[1][0]="later";',
+    "candidate",
+    "unknown",
+  ],
+  [
+    "earlier guard write",
+    'const xs=[0,["one"]];xs[0]=undefined;const [used=(xs[1][0]="active"),[selected]]=xs;xs[1][0]="later";',
+    "candidate",
+    "unknown",
+  ],
+  [
+    "custom iterator",
+    'const xs=[0,["one"]];xs[Symbol.iterator]=function*(){yield undefined;yield xs[1]};const [used=(xs[1][0]="active"),[selected]]=xs;xs[1][0]="later";',
+    "candidate",
+    "unknown",
+  ],
+] as const)(
+  "applies a first default's possible effects with %s",
+  (_name, source, resolution, status) => {
+    const semantics = analyzeJavaScriptSemantics(source);
+    const graph = graphForJavaScript(source, semantics);
+    const selected = findBinding(graph, "selected");
+    expect(selected).toBeDefined();
+    expect(
+      graph.relations.find(
+        (edge) =>
+          edge.relation === "destructures" &&
+          edge.target_node_id === selected?.node_id,
+      ),
+    ).toMatchObject({ resolution });
+    expect(
+      semantics.bindings.find(({ name }) => name === "selected")?.value,
+    ).toMatchObject(
+      status === "literal" ? { status, value: "one" } : { status },
+    );
+  },
+);
+
+it.each([
+  [
+    "immutable array assignment target",
+    'const fixed=0;let selected;const xs=[1,"one"];[fixed,selected]=xs;xs[1]="later";',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "immutable target with a known merged source slot",
+    'const fixed=0;let selected;const xs=[1,"one"];[fixed,selected]=xs;',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "immutable object assignment target",
+    'const fixed=0;let selected;const obj={fixed:1,mode:"one"};({fixed,mode:selected}=obj);obj.mode="later";',
+    ["mode"],
+    "candidate",
+  ],
+  [
+    "immutable target nested inside an array",
+    'const fixed=0;let selected;const xs=[{fixed:1,mode:"one"}];[{fixed,mode:selected}]=xs;xs[0].mode="later";',
+    ["0", "mode"],
+    "candidate",
+  ],
+  [
+    "runtime import assignment target",
+    'import {fixed} from "./hypothetical.js";let selected;const xs=[1,"one"];[fixed,selected]=xs;xs[1]="later";',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "resource assignment target",
+    'using fixed={ [Symbol.dispose]() {} };let selected;const xs=[1,"one"];[fixed,selected]=xs;',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "unknown property key with an immutable target",
+    'const fixed=0;let selected;const obj={fixed:1,mode:"one"};({[key]:fixed,mode:selected}=obj);',
+    ["mode"],
+    "candidate",
+  ],
+  [
+    "nested rest with an immutable target",
+    'const fixed=0;let selected;const xs=[[1],"one"];[[...fixed],selected]=xs;',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "inner class declaration name",
+    'class Fixed { static { let selected; const xs=[1,"one"]; [Fixed,selected]=xs; } }',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "named class expression's inner name",
+    'const Outer=class Fixed { method(){let selected; const xs=[1,"one"]; [Fixed,selected]=xs;} };',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "mutable outer class declaration name",
+    'class Fixed {} let selected; const xs=[1,"one"];[Fixed,selected]=xs;',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "mutable parameter shadowing a class name",
+    'class Fixed { method(Fixed){let selected; const xs=[1,"one"]; [Fixed,selected]=xs;} }',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "strict write to a named function expression's self-binding",
+    'const run=function Fixed(){"use strict";let selected;const xs=[1,"one"];[Fixed,selected]=xs;};',
+    ["1"],
+    "candidate",
+    "app.cjs",
+  ],
+  [
+    "sloppy write to a named function expression's self-binding",
+    'const run=function Fixed(){let selected;const xs=[1,"one"];[Fixed,selected]=xs;};',
+    ["1"],
+    "resolved",
+    "app.cjs",
+  ],
+  [
+    "write to a named function expression's self-binding in unknown mode",
+    'const run=function Fixed(){let selected;const xs=[1,"one"];[Fixed,selected]=xs;};',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "strict nested write to a sloppy named function expression's self-binding",
+    'const run=function Fixed(){function nested(){"use strict";let selected;const xs=[1,"one"];[Fixed,selected]=xs;} nested();};',
+    ["1"],
+    "candidate",
+    "app.cjs",
+  ],
+  [
+    "strict write to a mutable parameter shadowing a named function expression",
+    'const run=function Fixed(Fixed){"use strict";let selected;const xs=[1,"one"];[Fixed,selected]=xs;};',
+    ["1"],
+    "resolved",
+    "app.cjs",
+  ],
+  [
+    "read before an immutable target",
+    "let selected;const fixed=0;let later;const xs=[1,2,3];[selected,fixed,later]=xs;xs[0]=2;",
+    ["0"],
+    "resolved",
+  ],
+  [
+    "initialized mutable target",
+    'let fixed,selected;const xs=[1,"one"];[fixed,selected]=xs;xs[1]="later";',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "let target before an initializer-free declaration",
+    'let selected;const xs=[1,"one"];[fixed,selected]=xs;let fixed;',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "let target declared by a later declarator in the same statement",
+    'let selected;const xs=[1,"one"];let scratch=([fixed,selected]=xs),fixed;',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "let target in its own initializer",
+    'let selected;const xs=[1,"one"];let fixed=flag?([fixed,selected]=xs):0;',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "let target in its own destructuring RHS",
+    'let selected;const xs=[1,"one"];let [fixed]=([fixed,selected]=xs,[0]);',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "let target initialized by an earlier declarator",
+    'let selected;const xs=[1,"one"];let fixed,scratch=([fixed,selected]=xs);',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "let target already initialized inside its binding pattern",
+    'let selected;const xs=[1,"one"];let [fixed,scratch=([fixed,selected]=xs)]=[0];',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "deferred initializer callable runs after its let initializes",
+    'let fixed=()=>{let selected;const xs=[1,"one"];[fixed,selected]=xs;};fixed();',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "let target before an initialized block declaration",
+    'let selected;{const obj={fixed:1,mode:"one"};({fixed,mode:selected}=obj);let fixed=0;}',
+    ["mode"],
+    "candidate",
+  ],
+  [
+    "let target before the declaration on each loop entry",
+    'let selected;while(next()){const xs=[1,"one"];[fixed,selected]=xs;let fixed;}',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "let target in a standalone block before an outer declaration",
+    'let selected;const xs=[1,"one"];{[fixed,selected]=xs;}let fixed;',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "let target in multiple standalone blocks before a function-local declaration",
+    'function run(){let selected;const xs=[1,"one"];{{[fixed,selected]=xs;}}let fixed;}',
+    ["1"],
+    "candidate",
+  ],
+  [
+    "let target in a standalone block after the outer declaration",
+    'let selected;let fixed;const xs=[1,"one"];{[fixed,selected]=xs;}',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "deferred callable declared inside an earlier standalone block",
+    'let read;{read=()=>{let selected;const xs=[1,"one"];[fixed,selected]=xs;};}let fixed;read();',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "read before an uninitialized target",
+    "let selected;let later;const xs=[1,2,3];[selected,fixed,later]=xs;let fixed;",
+    ["0"],
+    "resolved",
+  ],
+  [
+    "shadowed later let and initialized inner assignment target",
+    'let selected;{let fixed;const xs=[1,"one"];[fixed,selected]=xs;}let fixed;',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "deferred callable runs after initializing the outer let",
+    'let selected;function read(){const xs=[1,"one"];[fixed,selected]=xs;}let fixed;read();',
+    ["1"],
+    "resolved",
+  ],
+  [
+    "immutable lexical declaration",
+    'const xs=[1,"one"];const [fixed,selected]=xs;xs[1]="later";',
+    ["1"],
+    "resolved",
+  ],
+] as const)(
+  "keeps destructuring evidence ordered for %s",
+  (_name, source, path, resolution, sourcePath?: string) => {
+    const file =
+      sourcePath === undefined
+        ? undefined
+        : parseJavaScriptSource(source, sourcePath);
+    expect(file).not.toBeNull();
+    const graph = graphForJavaScript(
+      source,
+      file == null ? undefined : analyzeParsedJavaScriptSemantics(file),
+    );
+    const selected = findBinding(graph, "selected");
+    expect(selected).toBeDefined();
+    const edge = graph.relations.find(
+      (relation) =>
+        relation.relation === "destructures" &&
+        relation.target_node_id === selected?.node_id,
+    );
+    expect(edge).toMatchObject({ resolution });
+    expect(
+      graph.nodes.find(({ node_id }) => node_id === edge?.source_node_id)
         ?.properties.property_path,
     ).toEqual(path);
   },

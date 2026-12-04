@@ -21,10 +21,10 @@ import {
   type ManagedNativeBoundaryInspection,
 } from "./managedArtifact.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
+import { incrementCount } from "../valueCounts.js";
 import {
   assessManagedGraphOmissions,
   managedGraphEvidenceCoverage,
-  managedGraphResultCoverage,
   type ManagedGraphProjectionOmissions,
 } from "./managedApplicationGraphCoverage.js";
 import {
@@ -231,24 +231,14 @@ export const projectManagedGraph = (
       managed_native_boundaries_evidence_id:
         parsed.boundaries?.evidence.evidence_id ?? null,
     },
-    summary: {
-      graph_nodes: graph.nodes.length,
-      graph_edges: graph.edges.length,
-      assemblies: countNodes(graph.nodes, "managed-assembly"),
-      modules: countNodes(graph.nodes, "managed-module"),
-      types: countNodes(graph.nodes, "managed-type"),
-      methods: countNodes(graph.nodes, "managed-method"),
-      fields: countNodes(graph.nodes, "managed-field"),
-      pinvoke_imports: countNodes(graph.nodes, "managed-pinvoke-import"),
-      native_implementations: countNodes(
-        graph.nodes,
-        "managed-native-implementation",
-      ),
-      calls: countEdges(graph.edges, "calls"),
-      field_accesses: countEdges(graph.edges, "accesses"),
-    },
+    summary: summarizeManagedGraph(graph),
     graph,
-    coverage: managedGraphResultCoverage(omissions),
+    coverage: {
+      status:
+        graph.coverage.status === "complete"
+          ? "complete-within-inputs"
+          : graph.coverage.status,
+    },
     evidence_links: evidenceLinks,
     limitations,
   };
@@ -261,15 +251,33 @@ export const projectManagedGraph = (
   });
 };
 
-const countNodes = (
-  nodes: readonly ApplicationNode[],
-  kind: ApplicationNode["kind"],
-): number => nodes.filter((node) => node.kind === kind).length;
-
-const countEdges = (
-  edges: readonly ApplicationEdge[],
-  relation: ApplicationEdge["relation"],
-): number => edges.filter((edge) => edge.relation === relation).length;
+const summarizeManagedGraph = (graph: {
+  readonly nodes: readonly ApplicationNode[];
+  readonly edges: readonly ApplicationEdge[];
+}) => {
+  const nodeCounts = new Map<ApplicationNode["kind"], number>();
+  for (const { kind } of graph.nodes) incrementCount(nodeCounts, kind);
+  let calls = 0;
+  let field_accesses = 0;
+  for (const edge of graph.edges) {
+    if (edge.relation === "calls") calls += 1;
+    else if (edge.relation === "accesses") field_accesses += 1;
+  }
+  return {
+    graph_nodes: graph.nodes.length,
+    graph_edges: graph.edges.length,
+    assemblies: nodeCounts.get("managed-assembly") ?? 0,
+    modules: nodeCounts.get("managed-module") ?? 0,
+    types: nodeCounts.get("managed-type") ?? 0,
+    methods: nodeCounts.get("managed-method") ?? 0,
+    fields: nodeCounts.get("managed-field") ?? 0,
+    pinvoke_imports: nodeCounts.get("managed-pinvoke-import") ?? 0,
+    native_implementations:
+      nodeCounts.get("managed-native-implementation") ?? 0,
+    calls,
+    field_accesses,
+  };
+};
 
 /** Authenticate each source once, then establish the shared projection identity. */
 export const readManagedGraphProjection = (
